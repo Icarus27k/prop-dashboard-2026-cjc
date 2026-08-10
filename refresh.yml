@@ -1,0 +1,48 @@
+# ============================================================
+# SCHEDULED DATA REFRESH  (turn on in September)
+# ============================================================
+# This is the "code a refresh at set times" piece for the DATA layer.
+# It runs your model on a schedule and commits fresh CSVs; Streamlit
+# Cloud then auto-redeploys, so the board updates with zero manual work.
+#
+# DORMANT UNTIL SEPTEMBER: right now the model reads static 2025 data,
+# so a scheduled run produces identical CSVs. Leave this file in the repo;
+# flip it on once live 2026 feeds open by uncommenting the schedule below.
+#
+# TO ACTIVATE:
+#   1. Move your model code into a script named refresh_model.py that
+#      writes the 5 CSVs into data/ (same code as your EXPORT box, minus
+#      the google.colab download lines).
+#   2. Uncomment the `schedule` block.
+#   3. Commit. GitHub runs it automatically.
+
+name: Refresh prop data
+
+on:
+  workflow_dispatch:        # lets you run it manually anytime from the Actions tab
+  # schedule:
+  #   - cron: '0 13 * * 2'  # every Tuesday 1pm UTC (after Monday-night games settle)
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: pip install nflreadpy polars pandas
+
+      - name: Run model, write CSVs
+        run: python refresh_model.py
+
+      - name: Commit fresh data
+        run: |
+          git config user.name  "prop-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/*.csv
+          git commit -m "Auto-refresh prop data" || echo "No changes"
+          git push
