@@ -1,4 +1,4 @@
-# LIVE BOARD v1 - the locked rules in one script. MODE='BOARD' grades 2026 weeks 3-5; MODE='BOARD' builds the week set in WEEKS with no actuals.
+# LIVE BOARD v1 - the locked rules in one script. MODE='TEST' grades 2026 weeks 3-5; MODE='BOARD' builds the week set in WEEKS with no actuals.
 # Rules (all from the weeks 3-5 sweeps):
 #   WR/TE  : Loeb v7 read (role tiers, leak/marriage by alignment, man/zone fit, fades, WR1-vs-elite-CB -> WR2 promote, injuries). Favored rung in ring;
 #            receptions rung <= L4 median-1. Second rung on score>=3 marriage legs.
@@ -104,7 +104,7 @@ try:
         if _d.empty: continue
         _d=_d[_d.dt==_d.groupby('tm').dt.transform('max')]
         for _r in _d.itertuples(): DCR[(_g,_r.tm,_r.nk)]=min(int(_r.pos_rank),DCR.get((_g,_r.tm,_r.nk),99)); DCN[_r.nk]=_r.player_name
-    print('depth chart snapshot found for weeks',sorted(set(k[0] for k in DCR)),'| teams in week 9:',len(set(k[1] for k in DCR if k[0]==202609)))
+    print('depth chart snapshot found for weeks',sorted(set(k[0] for k in DCR)),f'| teams in week {max(WEEKS)%100}:',len(set(k[1] for k in DCR if k[0]==max(WEEKS))))
 except Exception as _e: print('DEPTH CHART LOAD FAILED - DEPTH options fall back to last-4 targets:',_e)
 def T4(nk,g):
     h=PS[(PS.nk==nk)&(PS.gidx<g)&(PS.season==2026)].sort_values('gidx').targets.values[-4:]; return float(h.mean()) if len(h) else 0.0
@@ -349,12 +349,25 @@ def run(TOPN, verbose=True):
     mains=R[(R.stat=='rushing_yards')&(R.rung==1)][['gidx','nk','stat','point','price']].rename(columns={'point':'main_point','price':'main_price'})
     POOL=POOL.merge(mains,on=['gidx','nk','stat'],how='left')
     B=POOL
+    def _vol_ok(r): return pd.notna(r.voltr) and r.voltr>=0.9
     def _read(r):
-        if r.grp=='QB rush': return 'mobile QB; '+(' + '.join([x for x,f in (('man shell',r.f_man),('D QB-rush yds allowed worst-8',r.f_qbyds8)) if f==1]) or 'no man shell, no QB-rush leak -> not called')
+        if r.grp=='QB rush':
+            fired=[x for x,f in (('man shell',r.f_man),('D QB-rush yds allowed worst-8',r.f_qbyds8)) if f==1]
+            return 'mobile QB; '+(' + '.join(fired) if fired else 'no man shell, no QB-rush leak')+' -> shown, not called (QB rush is not called in v24)'
         if r.grp=='RB rush':
             fired=[x for x,f in (('light box top-8',r.f_light8),('missed tackles top-12',r.f_tkl12),('YPC>=4.5',r.f_ypc45)) if f==1]
-            return 'lead back; '+(' + '.join(fired) if fired else 'none of the 3 reads')+('' if len(fired)>=2 else ' -> not called (needs 2 of 3)')
-        if r.grp=='QB pass' and not r.called: return str(r.reason)+' -> not called (needs rung >= 200 and total >= 47 or shell efficiency)'
+            why=[]
+            if len(fired)<2: why.append('needs 2 of 3 reads')
+            if not _vol_ok(r): why.append('carries falling: last 2 games under 90% of his 2026 average')
+            return 'lead back; '+(' + '.join(fired) if fired else 'none of the 3 reads')+('' if r.called else ' -> not called ('+'; '.join(why or ['rung'])+')')
+        if r.grp=='QB pass' and not r.called:
+            why=[]
+            if r.point<200: why.append('rung under 200')
+            if not (r.f_total==1 or r.f_eff==1): why.append('no total >= 47 or shell-efficiency read')
+            if not r.price<=-140: why.append('price longer than -140')
+            if not _vol_ok(r): why.append('attempts falling: last 2 games under 90% of his 2026 average')
+            return str(r.reason)+' -> not called ('+'; '.join(why or ['rung'])+')'
+        if r.grp in ('WR/TE','WR/TE 2nd rung') and not r.called: return str(r.reason)+' -> shown, not called (WR/TE is not called in v24)'
         return str(r.reason)
     B['read']=B.apply(_read,axis=1)
     cols=['gidx','team','opp','player','pos','role','grp','stat','point','price','main_point','main_price','l4_med','read','called','actual','hit']

@@ -1,10 +1,10 @@
-# WEEK 14 LIVE LADDERS - DraftKings alternate markets, current odds. Same schema as every alt_lines_wk*_live file.
+# WEEK 10 LIVE LADDERS - DraftKings alternate markets, current odds. Same schema as every alt_lines_wk*_live file.
 # Cost: ~4 credits per game (one call, 4 markets) -> ~60 credits for the week.
-# Writes: PFF/lines/alt_lines_wk14_live.parquet and .csv  (Claude reads these straight out of Drive)
+# Writes: PFF/lines/alt_lines_wk10_live.parquet and .csv  (Claude reads these straight out of Drive)
 import os, json, time, getpass, requests, pandas as pd
 from google.colab import drive; drive.mount('/content/drive')
 ROOT='/content/drive/MyDrive/PFF'; LD=f'{ROOT}/lines'; RAWL=f'{LD}/raw_live'; os.makedirs(RAWL,exist_ok=True)
-SEASON,WEEK=2026,14
+SEASON,WEEK=2026,10
 MARKETS=['player_reception_yds_alternate','player_receptions_alternate','player_rush_yds_alternate','player_pass_yds_alternate']
 KEY=None
 for p in (f'{ROOT}/odds_key.txt','/content/drive/MyDrive/nfl/odds_key.txt'):
