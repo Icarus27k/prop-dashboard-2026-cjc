@@ -191,7 +191,8 @@ for w in done_weeks:
         for r in records(load(fn)['body']):
             if r.get('player_id') is not None and r.get('position') in OFF: players[r['player_id']] = r.get('position')
 n0 = sum(v for k, v in CALLS.items() if k.startswith('http_'))
-say(f' re-pulling 2026 pivot for {len(players)} offensive players (~{len(players)/85:.0f} min) ...')
+players = {}
+say(f' skipping pivot re-pull\n for {len(players)} offensive players (~{len(players)/85:.0f} min) ...')
 for i, pid in enumerate(players):
     fetch(fname('p3a_pivot', SEASON, f'pivot_{pid}'), '/v1/player/position/pivot', {'league': 'nfl', 'season': SEASON, 'player_id': pid}, force=True)
     if (i + 1) % 200 == 0: say(f'   {i + 1}/{len(players)}')
