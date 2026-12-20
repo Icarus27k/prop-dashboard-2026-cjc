@@ -1,4 +1,4 @@
-# LIVE BOARD v1 - the locked rules in one script. MODE='TEST' grades 2026 weeks 3-5; MODE='BOARD' builds the week set in WEEKS with no actuals.
+# LIVE BOARD v1 - the locked rules in one script. MODE='BOARD' grades 2026 weeks 3-5; MODE='BOARD' builds the week set in WEEKS with no actuals.
 # Rules (all from the weeks 3-5 sweeps):
 #   WR/TE  : Loeb v7 read (role tiers, leak/marriage by alignment, man/zone fit, fades, WR1-vs-elite-CB -> WR2 promote, injuries). Favored rung in ring;
 #            receptions rung <= L4 median-1. Second rung on score>=3 marriage legs.
@@ -7,8 +7,8 @@
 #   RB rush: lead back (top carry share L3, >= .40) and 2 of {opponent light-box rank <= 8, opponent missed-tackle rate rank <= 12, back's YPC >= 4.5}.
 #            Rung = one alt below main (>= -160); main line shown alongside.
 #   Ring = DK rungs priced >= -160. Everything is from games strictly before the week being built.
-MODE='TEST'                      # 'TEST' or 'BOARD'
-WEEKS=[202603,202604,202605] if MODE=='TEST' else [202606]
+MODE='BOARD'                      # 'TEST' or 'BOARD'
+WEEKS=[202603,202604,202605] if MODE=='TEST' else [202610]
 import os, re, glob, unicodedata, warnings, numpy as np, pandas as pd
 warnings.filterwarnings('ignore')
 from google.colab import drive; drive.mount('/content/drive'); D='/content/drive/MyDrive/PFF'
@@ -94,6 +94,20 @@ if MODE=='BOARD': print(f'   week {max(WEEKS)} injury rows: {int((INJ.gidx==max(
 try: SCH=nfl.load_schedules([2025,2026]).to_pandas(); print('schedules: live nflverse')
 except Exception as e: SCH=pd.read_parquet(f'{D}/nflverse/schedules.parquet'); print('schedules: Drive parquet (live load failed:',e,')')
 SCH=gidx(SCH); SCH=SCH[SCH.season.isin([2025,2026])]
+DCR={}; DCN={}; DCMODE=False
+try:
+    _DC=nfl.load_depth_charts([2026]).to_pandas(); print('depth chart columns:',list(_DC.columns))
+    _DC=_DC[_DC.pos_abb=='WR'].copy(); _DC['nk']=_DC.player_name.map(norm); _DC['day']=_DC.dt.astype(str).str[:10]; _DC['tm']=_DC.team.replace({'LAR':'LA','WSH':'WAS','JAC':'JAX','LVR':'LV'}).map(nv); _DC['pos_rank']=pd.to_numeric(_DC.pos_rank,errors='coerce').fillna(99)
+    _S=SCH[SCH.season==2026]; _first=_S.groupby('gidx').gameday.min().astype(str).to_dict()
+    for _g in WEEKS:
+        _d=_DC[_DC.day<_first.get(_g,'9999')]
+        if _d.empty: continue
+        _d=_d[_d.dt==_d.groupby('tm').dt.transform('max')]
+        for _r in _d.itertuples(): DCR[(_g,_r.tm,_r.nk)]=min(int(_r.pos_rank),DCR.get((_g,_r.tm,_r.nk),99)); DCN[_r.nk]=_r.player_name
+    print('depth chart snapshot found for weeks',sorted(set(k[0] for k in DCR)),'| teams in week 9:',len(set(k[1] for k in DCR if k[0]==202609)))
+except Exception as _e: print('DEPTH CHART LOAD FAILED - DEPTH options fall back to last-4 targets:',_e)
+def T4(nk,g):
+    h=PS[(PS.nk==nk)&(PS.gidx<g)&(PS.season==2026)].sort_values('gidx').targets.values[-4:]; return float(h.mean()) if len(h) else 0.0
 _w=SCH[SCH.gidx==max(WEEKS)]; print(f'week {max(WEEKS)}: {len(_w)} games, spreads missing {int(_w.spread_line.isna().sum())}, totals missing {int(_w.total_line.isna().sum())}')
 if 'game_type' in SCH: SCH=SCH[SCH.game_type=='REG']
 G=pd.concat([SCH.assign(tm=SCH.home_team,opp=SCH.away_team,spread=-SCH.spread_line),SCH.assign(tm=SCH.away_team,opp=SCH.home_team,spread=SCH.spread_line)])[['gidx','season','week','tm','opp','spread','total_line']]
@@ -209,6 +223,8 @@ def run(TOPN, verbose=True):
             if len(o) and o.tshare.max()>=0.15 and keep.tshare.sum()>0:
                 P.loc[keep.index,'tshare']=keep.tshare*(1+o.tshare.sum()/keep.tshare.sum()); P.loc[keep.index,'targets']=keep.targets*(1+o.tshare.sum()/keep.tshare.sum())
         P=P[~P.out]
+        _rb=P.position.isin(['HB','RB']); _S=P[_rb].groupby('tm').cshare.transform('sum').clip(lower=1e-9)
+        P.loc[_rb,'cshare']=(P.loc[_rb,'cshare']/_S).clip(upper=1.0)        # backs who are Out hand their carries to the backs who remain -> lead back recomputed
         print(f'\n==== week {g}: teams {len(T)} players {len(P)} lines {len(Lg)}')
         for _,gm in games.iterrows():
             tm,opp=gm.tm,gm.opp
@@ -216,7 +232,7 @@ def run(TOPN, verbose=True):
             Dd,Oo=T.loc[opp],T.loc[tm]
             shell='man' if Dd.get('man_rk',99)<=TOPN else ('zone' if Dd.get('zone_rk',99)<=TOPN else 'bal')
             # --- pass catchers ---
-            TW=P[(P.tm==tm)&(P.position=='WR')].sort_values('tshare',ascending=False); wr_rank={nk:i+1 for i,nk in enumerate(TW.nk)}
+            TW=(P[(P.tm==tm)&(P.position=='WR')].sort_values('tshare',ascending=False) if not DCMODE else P[(P.tm==tm)&(P.position=='WR')].assign(_dc=lambda d:[DCR.get((g,tm,n),99) for n in d.nk],_t4=lambda d:[T4(n,g) for n in d.nk]).sort_values(['_dc','_t4'],ascending=[True,False])); wr_rank={nk:i+1 for i,nk in enumerate(TW.nk)}
             cbg=CBG.get((g,opp),np.nan); shadow=SHADOW.get((g,opp),0)
             elite_cb=(not np.isnan(cbg) and cbg>=75) or shadow>=0.45           # a corner the WR1 has to beat
             for _,pl in P[(P.tm==tm)&(P.position.isin(['WR','TE','HB','RB']))&(P.games>=2)].iterrows():
@@ -243,7 +259,7 @@ def run(TOPN, verbose=True):
                     score=marry+leak+prod+fit+promote
                     stats=[]
                     if al=='wide' and role in('WR1','WR2','WR3'): stats.append('receiving_yards')
-                    if role=='SLOT' and shell=='man' and man_guy and pl.man_yprr>=1.8: stats.append('receiving_yards')
+                    if role=='SLOT' and al=='slot': stats.append('receiving_yards')                   # slot yards only on the slot-alignment read (v6 any-alignment version graded 6-13)
                     if shell!='man' and tpg>=6 and role in('WR1','WR2','SLOT'): stats.append('receptions')
                     if role in('TE','RB') and shell!='man' and tpg>=5: stats.append('receptions')                    # TE/RB only on catches, only vs zone/bal
                     for stat in dict.fromkeys(stats):
@@ -315,26 +331,37 @@ def run(TOPN, verbose=True):
         elif r.score>=3 and r.marry==1 and len(ring)>1: picks.append(ring.iloc[1])      # strongest reads: floor rung + one rung up
         for k,main in enumerate(picks):
             rows.append({**r.to_dict(),'rung':k,'point':main.point,'price':main.price,'imp':round(main.imp,3),'l4_med':med,'actual':actual,'hit':(np.nan if np.isnan(actual) else int(actual>main.point)),'under_hit':(np.nan if np.isnan(actual) else int(actual<main.point))})
-    R=pd.DataFrame(rows)
+    R=pd.DataFrame(rows); globals()['RALL']=R.copy()
+    _vc={'passing_yards':'attempts','rushing_yards':'carries','receiving_yards':'targets','receptions':'targets'}
+    def _vt(r):
+        h=PS[(PS.nk==r.nk)&(PS.gidx<r.gidx)&(PS.season==2026)].sort_values('gidx')[_vc[r.stat]].values
+        return (h[-2:].mean()/h.mean()) if len(h) and h.mean()>0 else np.nan
+    R['voltr']=R.apply(_vt,axis=1)
     R['f_line65']=((R.stat=='rushing_yards')&(R.point<=65)).astype(int)
-    R['grp']=np.select([R.role.isin(['WR1','WR2','TE'])&(R.rung==0),R.role.isin(['WR1','WR2','TE'])&(R.rung==1),(R.pos=='QB')&(R.stat=='passing_yards'),(R.pos=='QB')&(R.stat=='rushing_yards'),(R.pos=='RB')&(R.stat=='rushing_yards')],
+    R['grp']=np.select([R.role.isin(['WR1','WR2','TE','SLOT'])&(R.rung==0),R.role.isin(['WR1','WR2','TE','SLOT'])&(R.rung==1),(R.pos=='QB')&(R.stat=='passing_yards'),(R.pos=='QB')&(R.stat=='rushing_yards'),(R.pos=='RB')&(R.stat=='rushing_yards')],
                        ['WR/TE','WR/TE 2nd rung','QB pass','QB rush','RB rush'],'')
-    keep=(R.grp.isin(['WR/TE','WR/TE 2nd rung'])
-          |((R.grp=='QB pass')&(R.rung==0)&(R.point>=200)&((R.f_total==1)|(R.f_eff==1)))
-          |((R.grp=='QB rush')&(R.rung==0)&((R.f_man==1)|(R.f_qbyds8==1)))
-          |((R.grp=='RB rush')&(R.rung==0)&((R.f_light8.fillna(0)+R.f_tkl12.fillna(0)+R.f_ypc45.fillna(0))>=2)))
-    B=R[keep].copy()
-    # main line alongside the alt-down rung for QB/RB rush
+    keep=(R.grp.isin(['WR/TE','WR/TE 2nd rung'])&(R.role=='_not_called_')
+          |((R.grp=='QB pass')&(R.rung==0)&(R.point>=200)&((R.f_total==1)|(R.f_eff==1))&(R.price<=-140)&(R.voltr>=0.9))
+          |((R.grp=='QB rush')&(R.rung<0)&((R.f_man==1)|(R.f_qbyds8==1)))
+          |((R.grp=='RB rush')&(R.rung==0)&((R.f_light8.fillna(0)+R.f_tkl12.fillna(0)+R.f_ypc45.fillna(0))>=2)&(R.voltr>=0.9)))
+    R['called']=keep.astype(int)
+    POOL=R[((R.rung==0)&(R.grp!=''))|(R.grp=='WR/TE 2nd rung')].copy()       # every candidate leg the engine looked at, called or not
     mains=R[(R.stat=='rushing_yards')&(R.rung==1)][['gidx','nk','stat','point','price']].rename(columns={'point':'main_point','price':'main_price'})
-    B=B.merge(mains,on=['gidx','nk','stat'],how='left')
+    POOL=POOL.merge(mains,on=['gidx','nk','stat'],how='left')
+    B=POOL
     def _read(r):
-        if r.grp=='QB rush': return 'mobile QB; '+' + '.join([x for x,f in (('man shell',r.f_man),('D QB-rush yds allowed worst-8',r.f_qbyds8)) if f==1])
-        if r.grp=='RB rush': return 'lead back; '+' + '.join([x for x,f in (('light box top-8',r.f_light8),('missed tackles top-12',r.f_tkl12),('YPC>=4.5',r.f_ypc45)) if f==1])
+        if r.grp=='QB rush': return 'mobile QB; '+(' + '.join([x for x,f in (('man shell',r.f_man),('D QB-rush yds allowed worst-8',r.f_qbyds8)) if f==1]) or 'no man shell, no QB-rush leak -> not called')
+        if r.grp=='RB rush':
+            fired=[x for x,f in (('light box top-8',r.f_light8),('missed tackles top-12',r.f_tkl12),('YPC>=4.5',r.f_ypc45)) if f==1]
+            return 'lead back; '+(' + '.join(fired) if fired else 'none of the 3 reads')+('' if len(fired)>=2 else ' -> not called (needs 2 of 3)')
+        if r.grp=='QB pass' and not r.called: return str(r.reason)+' -> not called (needs rung >= 200 and total >= 47 or shell efficiency)'
         return str(r.reason)
     B['read']=B.apply(_read,axis=1)
-    cols=['gidx','team','opp','player','pos','grp','stat','point','price','main_point','main_price','l4_med','read','actual','hit']
-    B=B.sort_values(['gidx','grp','team'])[cols]
-    B.to_csv(f'{D}/live_board_{MODE.lower()}_{WEEKS[-1]}.csv',index=False)
+    cols=['gidx','team','opp','player','pos','role','grp','stat','point','price','main_point','main_price','l4_med','read','called','actual','hit']
+    POOL=B.sort_values(['gidx','grp','team'])[cols]
+    POOL.to_csv(f'{D}/live_board_pool_{WEEKS[-1]}.csv',index=False)                 # called + not called
+    B=POOL[POOL.called==1].copy(); B.to_csv(f'{D}/live_board_{MODE.lower()}_{WEEKS[-1]}.csv',index=False)
+    print(f'   pool: {len(POOL)} candidate legs, {len(B)} called, {len(POOL)-len(B)} looked at but not called')
     rec=lambda d: f'{int(d.hit.sum())}-{int(len(d)-d.hit.sum())} ({d.hit.mean():.0%}, {len(d)/len(WEEKS):.1f}/wk)' if len(d) and d.hit.notna().any() else f'{len(d)} legs ({len(d)/len(WEEKS):.1f}/wk)'
     print(f'\n################ {MODE} {WEEKS}')
     Bg=B[B.hit.notna()] if MODE=='TEST' else B
@@ -347,4 +374,22 @@ def run(TOPN, verbose=True):
         open(f'{D}/live_board_{WEEKS[-1]}.html','w').write('<html><head><meta charset="utf-8"><style>body{font-family:Arial;font-size:13px}table{border-collapse:collapse}td,th{padding:4px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#222;color:#fff}</style></head><body><h2>Board '+str(WEEKS[-1])+'</h2>'+html+'</body></html>')
         print('wrote',f'{D}/live_board_{WEEKS[-1]}.html')
     return B
-B=run(12, verbose=False)
+print('\n>>> depth chart pass (adds only - the week 6 board below is built after this and nothing is removed)')
+DCMODE=True; run(12, verbose=False); _RD=RALL.copy()
+print('\n>>> week 6 board pass')
+DCMODE=False; B=run(12, verbose=False)
+if MODE=='BOARD':
+    _W=WEEKS[-1]; _pf=f'{D}/live_board_pool_{_W}.csv'; _bf=f'{D}/live_board_board_{_W}.csv'; _PO=pd.read_csv(_pf)
+    _A=_RD[(_RD.gidx<0)&(_RD.pos.isin(['WR','TE']))&(_RD.rung==0)&(_RD.role.isin(['WR1','WR2','TE']))&(_RD.stat.isin(['receiving_yards','receptions']))]
+    _on=set(zip(_PO[_PO.called==1].player,_PO[_PO.called==1].stat)); _add=[]; _n=0
+    for _r in _A.itertuples():
+        if (_r.player,_r.stat) in _on: continue
+        _n+=1; _rd=f"{_r.reason} | ADDED by depth chart: team lists him WR{int(DCR.get((_W,_r.team,_r.nk),99))}"
+        _m=(_PO.player==_r.player)&(_PO.stat==_r.stat)&(_PO.grp=='WR/TE')
+        if _m.any(): _PO.loc[_m,'called']=1; _PO.loc[_m,'read']=_rd
+        else: _add.append(dict(gidx=_W,team=_r.team,opp=_r.opp,player=_r.player,pos=_r.pos,role=_r.role,grp='WR/TE',stat=_r.stat,point=_r.point,price=_r.price,main_point=np.nan,main_price=np.nan,l4_med=_r.l4_med,read=_rd,called=1,actual=np.nan,hit=np.nan))
+        print(f'   DEPTH CHART ADD: {_r.team} {_r.player} ({_r.role} on the depth chart) {_r.stat} {_r.point} at {_r.price} | last-4 median {_r.l4_med}')
+    if _add: _PO=pd.concat([_PO,pd.DataFrame(_add)],ignore_index=True)
+    _PO.to_csv(_pf,index=False); _PO[_PO.called==1].to_csv(_bf,index=False)
+    print(f'   depth chart added {_n} leg(s); week 6 board legs kept: all. Called now: {int((_PO.called==1).sum())}')
+
